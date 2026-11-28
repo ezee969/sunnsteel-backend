@@ -38,14 +38,13 @@ export const ROUTINE_IDS = {
 export const projectionIdFor = (userId: string) => seedId('projection', userId)
 
 /**
- * The account the portfolio data is attached to: the one the local stack
- * signs in with, which the frontend's `npm run ui:login` saves and its capture
- * photographs. Its display name shows on the dashboard frame. The old Gmail
- * row is a local account nobody can sign in with, so seeding it produced
- * frames of an empty account. `SEED_OWNER_EMAIL` still overrides it.
+ * The account the portfolio data is attached to: the local test account the
+ * sweep and agents sign in as (`e2e-sweep@sunnsteel.test`, 2026-11-28), so the
+ * capture and the sweep photograph a full account. Its display name shows on
+ * the dashboard frame. `SEED_OWNER_EMAIL` still overrides it.
  */
 export const OWNER_EMAIL =
-	process.env.SEED_OWNER_EMAIL ?? 'eze.olivero96@outlook.com'
+	process.env.SEED_OWNER_EMAIL ?? 'e2e-sweep@sunnsteel.test'
 
 export const MANIFEST_PATH = 'prisma/.portfolio-seed-manifest.json'
 

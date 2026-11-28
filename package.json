@@ -28,6 +28,7 @@
     "db:seed:portfolio": "tsx --env-file-if-exists=.env prisma/seed-portfolio.ts",
     "db:seed:moderator": "tsx --env-file-if-exists=.env prisma/seed-moderator.ts",
     "db:grant:plan": "tsx --env-file-if-exists=.env prisma/grant-plan.ts",
+    "api:as-test": "tsx --env-file-if-exists=.env scripts/as-test-user.ts",
     "jobs:replay": "tsx --env-file-if-exists=.env prisma/jobs-replay.ts",
     "evals:routine-drafts": "tsx --env-file-if-exists=.env scripts/routine-draft-evals/run-live.ts",
     "evals:training-review": "tsx --env-file-if-exists=.env scripts/training-review-evals/run-live.ts",
