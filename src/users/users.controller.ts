@@ -38,6 +38,7 @@ import { UpdateLocaleDto } from './dto/update-locale.dto';
 import { UpdateOnboardingDto } from './dto/update-onboarding.dto';
 import { UpdateMessagePermissionDto } from '../messages/dto/messages.dto';
 import { UpdateWeekStartDto } from './dto/update-week-start.dto';
+import { UpdateRankTitleStyleDto } from './dto/update-rank-title-style.dto';
 import { PlateauPreferencesService } from './plateau-preferences.service';
 import { RoutineSharingService } from '../routines/routine-sharing.service';
 import { FeaturedProfileItemsService } from './featured-profile-items.service';
@@ -189,6 +190,18 @@ export class UsersController {
   @Put('preferences/locale')
   updateLocale(@Request() req: RequestWithUser, @Body() dto: UpdateLocaleDto) {
     return this.usersService.updateLocale(req.user.email, dto.locale);
+  }
+
+  /** ACH-13: how the account's rank titles read. */
+  @Put('preferences/rank-title-style')
+  updateRankTitleStyle(
+    @Request() req: RequestWithUser,
+    @Body() dto: UpdateRankTitleStyleDto,
+  ) {
+    return this.usersService.updateRankTitleStyle(
+      req.user.email,
+      dto.rankTitleStyle,
+    );
   }
 
   /** PREF-04: the weekday the account's weeks start on. */

@@ -551,6 +551,12 @@ async function main() {
 				readFileSync(
 					'prisma/migrations/20261127100100_rank_evidence/migration.sql',
 					'utf8',
+				) +
+				NEWLINE +
+				// ACH-13: the rank title style.
+				readFileSync(
+					'prisma/migrations/20261128120000_rank_title_style/migration.sql',
+					'utf8',
 				),
     );
     prisma(

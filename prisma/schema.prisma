@@ -72,6 +72,8 @@ model User {
   weekStartsOn                      Int                          @default(1)
   // PREF-04: how lengths are shown; every length is stored in centimetres.
   lengthUnit                        LengthUnit                   @default(CM)
+  // ACH-13: null until chosen; contracts' rankTitleStyleFor decides then.
+  rankTitleStyle                    RankTitleStyle?
   // ONBOARD-01: accounts that existed when it shipped were set to 1.
   onboardingCompletedVersion        Int                          @default(0)
   onboardingStepsDone               String[]                     @default([])
@@ -483,6 +485,13 @@ enum WeightUnit {
 enum LengthUnit {
   CM
   IN
+}
+
+/// ACH-13: how a member's rank titles read (design system §37.1).
+enum RankTitleStyle {
+  MASCULINE
+  FEMININE
+  NEUTRAL
 }
 
 // Biological sex of user

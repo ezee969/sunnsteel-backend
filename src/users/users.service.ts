@@ -27,6 +27,8 @@ import {
   apiError,
   planFromGrants,
   planIncludes,
+  type RankTitleStyle,
+  rankTitleStyleFor,
 } from "@sunsteel/contracts";
 import { localDate } from "../notifications/push/local-time";
 import { isAllowedEntryDate, isSameWeight } from "./body-measurement-rules";
@@ -102,6 +104,8 @@ const userProfileSelect = {
   // PREF-04
   weekStartsOn: true,
   lengthUnit: true,
+  // ACH-13: the stored choice, null until made; the owner's own read only.
+  rankTitleStyle: true,
   // ONBOARD-01
   onboardingCompletedVersion: true,
   onboardingStepsDone: true,
@@ -437,6 +441,19 @@ export class UsersService {
     return this.mapUserProfile(user);
   }
 
+  /** ACH-13: how the member's rank titles read, wherever the rank appears. */
+  async updateRankTitleStyle(
+    email: string,
+    rankTitleStyle: RankTitleStyle,
+  ): Promise<UserProfile> {
+    const user = await this.db.user.update({
+      where: { email },
+      data: { rankTitleStyle },
+      select: userProfileSelect,
+    });
+    return this.mapUserProfile(user);
+  }
+
   async updateWeekStart(
     email: string,
     weekStartsOn: WeekStartsOn,
@@ -577,6 +594,10 @@ export class UsersService {
         bodyMetricsVisibility: true,
         bodyProgressVisibility: true,
         rankVisibility: true,
+        // ACH-13: read only to decide the title style; the sex itself reaches
+        // the response only through bodyMetrics, under its own rule.
+        rankTitleStyle: true,
+        sex: true,
         moderationHiddenAt: true,
         messagePermission: true,
         _count: {
@@ -790,7 +811,18 @@ export class UsersService {
           }
         : {}),
       ...(viewerAccess.achievements && achievements ? { achievements } : {}),
-      ...(viewerAccess.rank ? { rank } : {}),
+      ...(viewerAccess.rank
+        ? {
+            rank,
+            // ACH-13: a hidden sex never decides what another viewer reads.
+            rankTitleStyle: rankTitleStyleFor({
+              stored: user.rankTitleStyle,
+              sex: user.sex,
+              sexShownToEveryone: privacySettings.bodyMetrics === "PUBLIC",
+              viewerIsOwner: isOwner,
+            }),
+          }
+        : {}),
       ...(viewerAccess.bodyMetrics
         ? {
             bodyMetrics: {

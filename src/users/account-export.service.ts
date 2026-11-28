@@ -59,6 +59,7 @@ export class AccountExportService {
         timeZone: true,
         weekStartsOn: true,
         lengthUnit: true,
+        rankTitleStyle: true,
         onboardingCompletedVersion: true,
         onboardingStepsDone: true,
         plateauMinSessions: true,
@@ -363,6 +364,7 @@ export class AccountExportService {
         timeZone: user.timeZone,
         weekStartsOn: user.weekStartsOn,
         lengthUnit: user.lengthUnit,
+        rankTitleStyle: user.rankTitleStyle,
         onboarding: {
           completedVersion: user.onboardingCompletedVersion,
           stepsDone: user.onboardingStepsDone,
