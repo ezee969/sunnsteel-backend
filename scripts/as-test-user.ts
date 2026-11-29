@@ -136,7 +136,9 @@ async function main() {
   if (!response.ok) process.exitCode = 1;
 }
 
-main().catch((error: Error) => {
-  console.error(error.message);
+main().catch((error: Error & { cause?: { code?: string; message?: string } }) => {
+  // A failed fetch hides its reason in `cause` (refused, reset, DNS...).
+  const cause = error.cause?.code ?? error.cause?.message;
+  console.error(cause ? `${error.message}: ${cause}` : error.message);
   process.exitCode = 1;
 });
