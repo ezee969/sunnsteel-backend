@@ -9,8 +9,8 @@ import {
   PersonalRecordEntry,
   ProfileViewerAccess,
   ProfileVisibility,
-  renaissanceRanksThrough,
-  RenaissanceRankDefinition,
+  ranksThrough,
+  RankDefinition,
   RoutineVisibility,
   SharedRoutineSummary,
   apiError,
@@ -34,7 +34,7 @@ interface AvailableFeaturedItems {
     string,
     Extract<FeaturedProfileItem, { kind: "ACHIEVEMENT" }>["achievement"]
   >;
-  ranks: Map<string, RenaissanceRankDefinition>;
+  ranks: Map<string, RankDefinition>;
   routines: Map<string, SharedRoutineSummary>;
 }
 
@@ -273,11 +273,11 @@ export class FeaturedProfileItemsService {
         return achievement ? [[achievement.id, achievement] as const] : [];
       }),
     );
-    const ranks = new Map<string, RenaissanceRankDefinition>();
+    const ranks = new Map<string, RankDefinition>();
     if (projection) {
       const current = (await readRankProgress(this.db, userId, projection))
         .currentRank;
-      for (const definition of renaissanceRanksThrough(current.id)) {
+      for (const definition of ranksThrough(current.id)) {
         ranks.set(definition.id, definition);
       }
     }

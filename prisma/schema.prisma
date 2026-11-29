@@ -1234,7 +1234,7 @@ enum TrainingEventType {
   PROGRESSION_CHANGED
   STREAK_MILESTONE
   ACHIEVEMENT_UNLOCKED
-  /// A Renaissance rank reached, once per account and rank, with no session.
+  /// A rank reached, once per account and rank, with no session.
   RANK_REACHED
 }
 

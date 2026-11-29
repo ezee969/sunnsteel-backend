@@ -1,18 +1,18 @@
 import { Prisma } from '@prisma/client';
 import {
-  higherRenaissanceRank,
-  isRenaissanceRankId,
+  higherRank,
+  isRankId,
   RankReachedEventPayload,
   rankReachedEventKey,
-  renaissanceRankProgress,
-  renaissanceRanksThrough,
-  RenaissanceRankId,
-  RenaissanceRankInputs,
-  RenaissanceRankProgress,
+  rankProgress,
+  ranksThrough,
+  RankId,
+  RankInputs,
+  RankProgress,
 } from '@sunsteel/contracts';
 
 /**
- * The Renaissance rank's evidence and its ledger. A rank is measured from the
+ * The rank's evidence and its ledger. A rank is measured from the
  * analytics projection -- sessions with at least one completed work set
  * (`countedSessions`), the Monday-to-Sunday weeks holding one, and completed
  * work sets -- and every rank reached is written once as a `RANK_REACHED`
@@ -40,7 +40,7 @@ export function countRankWeeks(db: Db, projectionId: string): Promise<number> {
 export async function readRankInputs(
   db: Db,
   projection: RankProjection,
-): Promise<RenaissanceRankInputs> {
+): Promise<RankInputs> {
   return {
     completedSessions: projection.countedSessions,
     activeWeeks: await countRankWeeks(db, projection.id),
@@ -52,16 +52,16 @@ export async function readRankInputs(
 export async function readReachedRank(
   db: Db,
   userId: string,
-): Promise<RenaissanceRankId | null> {
+): Promise<RankId | null> {
   const events = await db.trainingEvent.findMany({
     where: { userId, type: 'RANK_REACHED' },
     select: { payload: true },
   });
-  let reached: RenaissanceRankId | null = null;
+  let reached: RankId | null = null;
   for (const event of events) {
     const rankId = (event.payload as { rankId?: unknown } | null)?.rankId;
-    if (isRenaissanceRankId(rankId)) {
-      reached = higherRenaissanceRank(reached, rankId);
+    if (isRankId(rankId)) {
+      reached = higherRank(reached, rankId);
     }
   }
   return reached;
@@ -72,12 +72,12 @@ export async function readRankProgress(
   db: Db,
   userId: string,
   projection: RankProjection,
-): Promise<RenaissanceRankProgress> {
+): Promise<RankProgress> {
   const [inputs, reached] = await Promise.all([
     readRankInputs(db, projection),
     readReachedRank(db, userId),
   ]);
-  return renaissanceRankProgress(inputs, reached);
+  return rankProgress(inputs, reached);
 }
 
 /**
@@ -90,14 +90,14 @@ export async function recordReachedRanks(
   tx: Db,
   input: {
     userId: string;
-    inputs: RenaissanceRankInputs;
+    inputs: RankInputs;
     occurredAt: Date;
     backfilled: boolean;
   },
 ): Promise<void> {
   // Initiate is every account's from its first day and is never recorded.
-  const met = renaissanceRanksThrough(
-    renaissanceRankProgress(input.inputs).currentRank.id,
+  const met = ranksThrough(
+    rankProgress(input.inputs).currentRank.id,
   ).slice(1);
   if (met.length === 0) return;
   const data: Prisma.TrainingEventCreateManyInput[] = met.map(rank => {

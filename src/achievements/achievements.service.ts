@@ -8,8 +8,8 @@ import {
   COMEBACK_SESSION_LOOKBACK,
   EarnedAchievement,
   PublicProfileAchievements,
-  RenaissanceRankDefinition,
-  renaissanceRankProgress,
+  RankDefinition,
+  rankProgress,
 } from '@sunsteel/contracts';
 import { DatabaseService } from '../database/database.service';
 import { lockTrainingAccount } from '../workouts/analytics/analytics-lock';
@@ -73,7 +73,7 @@ export class AchievementsService {
    */
   async rankForProfile(
     userId: string,
-  ): Promise<RenaissanceRankDefinition | null> {
+  ): Promise<RankDefinition | null> {
     const projection = await this.db.workoutAnalyticsProjection.findFirst({
       where: { userId, active: true, state: 'READY' },
       select: { id: true, countedSessions: true, completedSets: true },
@@ -135,7 +135,7 @@ export class AchievementsService {
             occurredAt: new Date(),
             backfilled: true,
           });
-          rank = renaissanceRankProgress(
+          rank = rankProgress(
             rankInputs,
             await readReachedRank(tx, userId),
           );

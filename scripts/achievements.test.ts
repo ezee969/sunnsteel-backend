@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import {
   ACHIEVEMENT_DEFINITIONS,
   COMEBACK_SESSION_LOOKBACK,
-  renaissanceRankProgress,
+  rankProgress,
 } from '@sunsteel/contracts';
 import { DatabaseService } from '../src/database/database.service';
 import {
@@ -135,9 +135,9 @@ const rankOf = (
   completedSessions: number,
   activeWeeks: number,
   completedSets = 10_000,
-) => renaissanceRankProgress({ completedSessions, activeWeeks, completedSets });
+) => rankProgress({ completedSessions, activeWeeks, completedSets });
 
-test('Renaissance ranks require both participation and active weeks', () => {
+test('ranks require both participation and active weeks', () => {
   assert.equal(rankOf(100, 2).currentRank.id, 'INITIATE');
 
   const artisan = rankOf(18, 8);
@@ -174,7 +174,7 @@ test('ACH-12: from Maestro a rank also asks for completed work sets', () => {
 });
 
 test('ACH-12: a rank reached is kept when the totals later count less', () => {
-  const kept = renaissanceRankProgress(
+  const kept = rankProgress(
     { completedSessions: 20, activeWeeks: 7, completedSets: 40 },
     'MAESTRO',
   );
@@ -185,7 +185,7 @@ test('ACH-12: a rank reached is kept when the totals later count less', () => {
   assert.equal(kept.setsRemaining, 210);
   // A recorded rank never lowers what the totals reach.
   assert.equal(
-    renaissanceRankProgress(
+    rankProgress(
       { completedSessions: 60, activeWeeks: 32, completedSets: 250 },
       'APPRENTICE',
     ).currentRank.id,
