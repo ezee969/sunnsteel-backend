@@ -1,3 +1,4 @@
+import { drainAnalyticsBatches } from './analytics-drain';
 import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
@@ -116,13 +117,20 @@ export class AnalyticsService {
     });
   }
 
+  private draining = false;
+
   @Interval(5_000)
   async tick() {
     if (process.env.WORKOUT_ANALYTICS_JOBS !== 'true') return;
+    // The interval does not wait for an async tick; never drain twice at once.
+    if (this.draining) return;
+    this.draining = true;
     try {
-      await this.runBatch();
+      await drainAnalyticsBatches(() => this.runBatch());
     } catch (error) {
       this.logger.error('Analytics batch failed', error);
+    } finally {
+      this.draining = false;
     }
   }
 

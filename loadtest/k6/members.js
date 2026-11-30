@@ -23,10 +23,12 @@ import { Counter, Trend } from 'k6/metrics';
 import exec from 'k6/execution';
 
 const API = __ENV.API_URL || 'http://localhost:4000/api';
+const PROFILE = __ENV.PROFILE || 'smoke';
 const SB = __ENV.SB_API_URL || '';
 const SB_ANON = __ENV.SB_ANON_KEY || '';
-const PROFILE = __ENV.PROFILE || 'smoke';
-const STREAMS_PER_MEMBER = Number(__ENV.STREAMS_PER_MEMBER || 1);
+// The breakpoint run holds five streams per member, the server's cap per
+// member, as five open tabs would.
+const STREAMS_PER_MEMBER = Number(__ENV.STREAMS_PER_MEMBER || (PROFILE === 'breakpoint' ? 5 : 1));
 // Seconds between two sets. Real rest is 1-3 minutes; the default compresses
 // it so a member logs about three sets a minute.
 // The smoke run is too short for that, so it rests 4-8 s and still finishes
@@ -65,6 +67,21 @@ const PROFILES = {
   },
   // The target held long enough to show a leak.
   soak: { vus: 100, ramp: '2m', hold: '45m', stages: null },
+  // No pauses: members act back to back at a rising number of actions a
+  // second (stage targets are actions/s) until latency or errors cross the
+  // line and k6 stops the run. Finds the ceiling, not a day's traffic.
+  breakpoint: {
+    arrival: true,
+    vus: 400,
+    stages: [
+      { duration: '1m', target: 20 },
+      { duration: '3m', target: 100 },
+      { duration: '3m', target: 200 },
+      { duration: '3m', target: 300 },
+      { duration: '3m', target: 400 },
+      { duration: '3m', target: 600 },
+    ],
+  },
 };
 
 const profile = PROFILES[PROFILE];
@@ -75,14 +92,15 @@ const stages =
     { duration: profile.hold, target: profile.vus },
     { duration: '20s', target: 0 },
   ];
-const peakVus = Math.max(...stages.map((s) => s.target));
+const peakVus = profile.arrival ? profile.vus : Math.max(...stages.map((s) => s.target));
 const totalSeconds = stages.reduce((sum, s) => sum + seconds(s.duration), 0);
 const streamVus = peakVus * STREAMS_PER_MEMBER;
 const SIGNIN = Boolean(SB && SB_ANON);
 const SIGNIN_MAX_VUS = SIGNIN ? 10 : 0;
-// A member is picked by the user's number in the whole test, so every user of
-// every scenario needs a member of its own for no two to share a workout.
-const needed = peakVus + streamVus + SIGNIN_MAX_VUS;
+// A member user is numbered 1..peakVus (k6 numbers the first scenario's users
+// first; memberFor refuses otherwise), so peakVus members keep every workout
+// to one user. Streams and sign-ins reuse those members.
+const needed = peakVus;
 if (needed > members.length) {
   throw new Error(`PROFILE ${PROFILE} needs ${needed} members, seeded ${members.length}`);
 }
@@ -117,14 +135,26 @@ const ROUTES = [
 
 export const options = {
   scenarios: {
-    members: {
-      executor: 'ramping-vus',
-      exec: 'memberVisit',
-      startVUs: 0,
-      stages,
-      gracefulRampDown: '30s',
-      gracefulStop: '30s',
-    },
+    members: profile.arrival
+      ? {
+          executor: 'ramping-arrival-rate',
+          exec: 'memberAction',
+          startRate: 10,
+          timeUnit: '1s',
+          stages,
+          // All allocated up front, so they are numbered before the streams.
+          preAllocatedVUs: peakVus,
+          maxVUs: peakVus,
+          gracefulStop: '10s',
+        }
+      : {
+          executor: 'ramping-vus',
+          exec: 'memberVisit',
+          startVUs: 0,
+          stages,
+          gracefulRampDown: '30s',
+          gracefulStop: '30s',
+        },
     ...(streamVus > 0
       ? {
           streams: {
@@ -151,8 +181,17 @@ export const options = {
       : {}),
   },
   thresholds: {
-    'http_req_failed{kind:api}': ['rate<0.01'],
-    'http_req_duration{kind:api}': ['p(95)<500', 'p(99)<1500'],
+    ...(profile.arrival
+      ? {
+          // Cumulative, so they cross some time after the moment it broke;
+          // report.html's time series shows that moment.
+          'http_req_failed{kind:api}': [{ threshold: 'rate<0.05', abortOnFail: true, delayAbortEval: '30s' }],
+          'http_req_duration{kind:api}': [{ threshold: 'p(95)<1000', abortOnFail: true, delayAbortEval: '30s' }],
+        }
+      : {
+          'http_req_failed{kind:api}': ['rate<0.01'],
+          'http_req_duration{kind:api}': ['p(95)<500', 'p(99)<1500'],
+        }),
     'http_req_duration{kind:api,group:dashboard}': ['p(95)<500'],
     'http_req_duration{kind:api,name:set-log}': ['p(95)<300'],
     'http_req_duration{kind:api,name:finish}': ['p(95)<1500'],
@@ -176,7 +215,10 @@ const streamsRefused = new Counter('streams_refused');
 const workoutSeconds = new Trend('workout_seconds');
 
 function memberFor(vuIdInTest) {
-  return members[(vuIdInTest - 1) % members.length];
+  if (vuIdInTest > peakVus) {
+    throw new Error(`User ${vuIdInTest} is past the ${peakVus} member users: two would share a member`);
+  }
+  return members[vuIdInTest - 1];
 }
 
 function params(member, name, group, extra = {}) {
@@ -331,6 +373,75 @@ export function memberVisit() {
   else if (roll < 0.8) social(member);
   else progress(member);
   sleep(between(5, 15));
+}
+
+// A breakpoint user's own workout, carried across its iterations.
+let pressureSession = null;
+let pressureSet = 0;
+
+/**
+ * One action, no pause: the dashboard's reads, the next set of the member's
+ * workout (starting it first, finishing it after the last set), or one of
+ * the social and progress reads.
+ */
+export function memberAction() {
+  const member = memberFor(exec.vu.idInTest);
+  const roll = Math.random();
+  if (roll < 0.4) {
+    openDashboard(member);
+    return;
+  }
+  if (roll < 0.85) {
+    const sets = member.exercises.flatMap((ex) => ex.sets.map((set) => ({ ex, set })));
+    if (!pressureSession) {
+      const start = http.post(
+        `${API}/workouts/sessions/start`,
+        JSON.stringify({ routineId: member.routineId, routineDayId: member.dayId }),
+        params(member, 'start', 'training', { responseType: 'text' }),
+      );
+      if (!ok(start, 'start')) return;
+      pressureSession = start.json('id');
+      pressureSet = 0;
+    }
+    if (pressureSet < sets.length) {
+      const { ex, set } = sets[pressureSet++];
+      const res = http.put(
+        `${API}/workouts/sessions/${pressureSession}/set-logs`,
+        JSON.stringify({
+          routineExerciseId: ex.routineExerciseId,
+          exerciseId: ex.exerciseId,
+          setNumber: set.setNumber,
+          reps: 8 + Math.floor(Math.random() * 5),
+          weight: set.weight ?? 20,
+          rpe: 8,
+          isCompleted: true,
+        }),
+        params(member, 'set-log', 'training'),
+      );
+      if (ok(res, 'set-log')) setsLogged.add(1);
+      return;
+    }
+    const finish = http.patch(
+      `${API}/workouts/sessions/${pressureSession}/finish`,
+      JSON.stringify({ status: 'COMPLETED' }),
+      params(member, 'finish', 'training'),
+    );
+    if (ok(finish, 'finish')) workoutsFinished.add(1);
+    pressureSession = null;
+    return;
+  }
+  const reads = [
+    ['/activity/feed', 'activity-feed', null],
+    ['/notifications', 'notifications', null],
+    [`/search?q=${SEARCH_TERMS[Math.floor(Math.random() * SEARCH_TERMS.length)]}`, 'search', null],
+    ['/workouts/progress?timeZone=UTC', 'progress', PROGRESS_EXPECTED],
+  ];
+  const [path, name, expected] = reads[Math.floor(Math.random() * reads.length)];
+  const res = http.get(
+    `${API}${path}`,
+    params(member, name, 'social', expected ? { responseCallback: expected } : {}),
+  );
+  check(res, { [`${name} ok`]: (r) => (r.status >= 200 && r.status < 300) || (expected && r.status === 503) });
 }
 
 /**

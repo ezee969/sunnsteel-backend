@@ -24,13 +24,13 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-        description: smoke (2.5 min, 20 members), target (12 min, 100), stress (up to 400), soak (47 min, 100)
+        description: smoke (2.5 min, 20 members), target (12 min, 100), stress (up to 400), soak (47 min, 100), breakpoint (no pauses, rising until it breaks)
         type: choice
-        options: [smoke, target, stress, soak]
+        options: [smoke, target, stress, soak, breakpoint]
         default: smoke
       streams_per_member:
-        description: Realtime streams each member holds (the server keeps at most 5)
-        default: "1"
+        description: Realtime streams each member holds (the server keeps at most 5); empty is 1, or 5 for breakpoint
+        default: ""
       connection_limit:
         description: Prisma pool size (connection_limit); empty keeps Prisma's default
         default: ""
@@ -47,10 +47,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: ${{ github.event_name == 'push' && fromJSON('["smoke","target","stress"]') || fromJSON(format('["{0}"]', inputs.profile || 'smoke')) }}
+        profile: ${{ github.event_name == 'push' && fromJSON('["smoke","stress","breakpoint"]') || fromJSON(format('["{0}"]', inputs.profile || 'smoke')) }}
     env:
       PROFILE: ${{ matrix.profile }}
-      STREAMS_PER_MEMBER: ${{ inputs.streams_per_member || '1' }}
+      STREAMS_PER_MEMBER: ${{ inputs.streams_per_member }}
       API_URL: http://localhost:4000/api
       RESULTS_DIR: ${{ github.workspace }}/loadtest/results
     steps:
@@ -122,13 +122,14 @@ jobs:
         env:
           HISTORY: "2"
         run: |
+          # One member per member user (k6/members.js, PROFILES); streams and
+          # sign-ins reuse them.
           case "$PROFILE" in
             smoke) peak=20 ;;
-            stress) peak=400 ;;
+            stress|breakpoint) peak=400 ;;
             *) peak=100 ;;
           esac
-          echo "MEMBERS=$(( peak + peak * STREAMS_PER_MEMBER + 10 ))" >> "$GITHUB_ENV"
-          MEMBERS=$(( peak + peak * STREAMS_PER_MEMBER + 10 )) OUT=loadtest/members.json node loadtest/seed-members.mjs
+          MEMBERS=$peak OUT=loadtest/members.json node loadtest/seed-members.mjs
 
       - name: Setup k6
         uses: grafana/setup-k6-action@v1
@@ -159,7 +160,7 @@ jobs:
       - name: Report
         if: always()
         run: |
-          node loadtest/report.mjs "$RESULTS_DIR" "Load test: $PROFILE, $STREAMS_PER_MEMBER stream(s) per member" >> "$GITHUB_STEP_SUMMARY" || true
+          node loadtest/report.mjs "$RESULTS_DIR" "Load test: $PROFILE" >> "$GITHUB_STEP_SUMMARY" || true
           cp "$RUNNER_TEMP/backend.log" "$RESULTS_DIR/backend.log" || true
           grep -cE '"level":"?(error|50)|ERROR' "$RUNNER_TEMP/backend.log" || true
 
