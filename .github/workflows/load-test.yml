@@ -1,0 +1,165 @@
+name: Load test
+
+# PLAT-04: scripted members against a stack this job builds -- a local
+# Supabase (Auth and its Postgres) for their identities, the app's database
+# beside it, and this commit's backend, built and started as production starts
+# it. Never against production: it holds real members and real charges.
+#
+# A short smoke run with failing thresholds runs once a day and by hand; the
+# longer profiles (target, stress, soak) run by hand. Nothing here runs on a
+# push, so it never stands in the way of a deploy (Railway waits for the
+# push's check suite, and this workflow is not part of it).
+#
+# The backend has CPUs 0-1 to itself; Postgres, k6 and the rest share 2-3. A
+# hosted runner has 4 vCPUs and 16 GB against Railway's 8 vCPUs and 8 GB, and
+# here the database shares the machine, so the numbers are this setup's, read
+# beside Railway's own metrics, not a promise about production.
+
+on:
+  # TEMPORARY (PLAT-04 iteration): removed before merge.
+  push:
+    branches: [plat-04-load-testing]
+  schedule:
+    - cron: "30 6 * * *"
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: smoke (2.5 min, 20 members), target (12 min, 100), stress (up to 400), soak (47 min, 100)
+        type: choice
+        options: [smoke, target, stress, soak]
+        default: smoke
+      streams_per_member:
+        description: Realtime streams each member holds (the server keeps at most 5)
+        default: "1"
+      connection_limit:
+        description: Prisma pool size (connection_limit); empty keeps Prisma's default
+        default: ""
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PROFILE: ${{ inputs.profile || 'smoke' }}
+      STREAMS_PER_MEMBER: ${{ inputs.streams_per_member || '1' }}
+      API_URL: http://localhost:4000/api
+      RESULTS_DIR: ${{ github.workspace }}/loadtest/results
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.121.0
+
+      # Two hours of token, so no stream or request outlives its token in a
+      # soak; and no sign-in rate limit, which counts per address and every
+      # synthetic member signs in from this one.
+      - name: Start a local Supabase
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir -p sb && cd sb
+          supabase init < /dev/null
+          sed -i -E 's/^jwt_expiry = .*/jwt_expiry = 7200/' supabase/config.toml
+          sed -i -E 's/^sign_in_sign_ups = .*/sign_in_sign_ups = 100000/' supabase/config.toml
+          sed -i -E 's/^token_refresh = .*/token_refresh = 100000/' supabase/config.toml
+          grep -E '^(jwt_expiry|sign_in_sign_ups|token_refresh) =' supabase/config.toml
+          supabase start -x studio,imgproxy,edge-runtime,logflare,vector,realtime,storage-api,postgres-meta
+          supabase status -o env | sed -E 's/^([A-Z_]+)="?([^"]*)"?$/SB_\1=\2/' >> "$GITHUB_ENV"
+
+      - name: Create the app's database and size the machine
+        working-directory: ${{ runner.temp }}
+        run: |
+          psql "$SB_DB_URL" -c 'CREATE DATABASE sunnsteel'
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/sunnsteel" -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
+          psql "$SB_DB_URL" -Atc 'SHOW max_connections'
+          for c in $(docker ps --format '{{.Names}}'); do docker update --cpuset-cpus 2,3 "$c" > /dev/null; done
+          nproc; free -m
+
+      - name: Install, migrate, seed and build the backend
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/sunnsteel
+        run: |
+          npm ci
+          npx prisma migrate deploy
+          npm run db:seed
+          npm run build
+
+      - name: Start the backend
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/sunnsteel${{ inputs.connection_limit && format('?connection_limit={0}', inputs.connection_limit) || '' }}
+          SUPABASE_URL: ${{ env.SB_API_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ env.SB_SERVICE_ROLE_KEY }}
+          FRONTEND_URL: http://localhost:3000
+          PORT: 4000
+          NODE_ENV: production
+          WORKOUT_ANALYTICS_JOBS: "true"
+        run: |
+          nohup taskset -c 0,1 npm run start:prod > "$RUNNER_TEMP/backend.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:4000/api/health > /dev/null && exit 0
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/backend.log"
+          exit 1
+
+      - name: Seed the members
+        env:
+          HISTORY: "2"
+        run: |
+          case "$PROFILE" in
+            smoke) peak=20 ;;
+            stress) peak=400 ;;
+            *) peak=100 ;;
+          esac
+          echo "MEMBERS=$(( peak + peak * STREAMS_PER_MEMBER + 10 ))" >> "$GITHUB_ENV"
+          MEMBERS=$(( peak + peak * STREAMS_PER_MEMBER + 10 )) OUT=loadtest/members.json node loadtest/seed-members.mjs
+
+      - name: Setup k6
+        uses: grafana/setup-k6-action@v1
+
+      - name: Run k6
+        id: k6
+        continue-on-error: ${{ env.PROFILE == 'stress' }}
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/sunnsteel
+          MEMBERS_FILE: ${{ github.workspace }}/loadtest/members.json
+          K6_WEB_DASHBOARD: "true"
+          K6_WEB_DASHBOARD_EXPORT: ${{ github.workspace }}/loadtest/results/report.html
+          K6_WEB_DASHBOARD_PERIOD: 10s
+        run: |
+          mkdir -p "$RESULTS_DIR"
+          psql "$DATABASE_URL" -c 'SELECT pg_stat_statements_reset()' > /dev/null
+          OUT_DIR="$RESULTS_DIR" node loadtest/sample.mjs &
+          sampler=$!
+          set +e
+          taskset -c 2,3 k6 run --quiet loadtest/k6/members.js
+          code=$?
+          kill -TERM $sampler; wait $sampler
+          exit $code
+
+      - name: Report
+        if: always()
+        run: |
+          node loadtest/report.mjs "$RESULTS_DIR" "Load test: $PROFILE, $STREAMS_PER_MEMBER stream(s) per member" >> "$GITHUB_STEP_SUMMARY" || true
+          cp "$RUNNER_TEMP/backend.log" "$RESULTS_DIR/backend.log" || true
+          grep -cE '"level":"?(error|50)|ERROR' "$RUNNER_TEMP/backend.log" || true
+
+      # The members file holds the run's generated passwords: never uploaded.
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-test-${{ env.PROFILE }}-${{ github.run_id }}
+          path: loadtest/results
+          retention-days: 30
