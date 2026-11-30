@@ -141,21 +141,52 @@ connections throughout.
    within three seconds of the last one signing up, at 400 concurrent members.
    A failing job still gets its three attempts a tick apart.
 2. **CPU per instance -- recorded.** About 250 req/s on two cores, above.
-3. **Connection resets on sign-in -- recorded, not verified in production.**
-   In the breakpoint run 4 of 70 `verify` calls failed with
-   `connection reset by peer` -- two of them in the first minute, at low load
-   -- and none in the other runs. It matches the client reusing a keep-alive
-   connection Node closes at its 5 s `keepAliveTimeout`. Behind Railway's edge
-   the client is the edge, whose idle timeout is not known here; a 502 in
-   Railway's HTTP logs would be the sign.
+3. **Connection resets on sign-in -- fixed.** In the breakpoint run 4 of 70
+   `verify` calls failed with `connection reset by peer` -- two of them in
+   the first minute, at low load -- and none in the other runs: the client
+   reused a keep-alive connection Node was closing at its 5 s
+   `keepAliveTimeout`. Behind Railway the client is its edge, which closes an
+   idle HTTP/1.1 connection after 60 s (Railway's *Specs & Limits*), so Node
+   now waits 65 s and `headersTimeout` 66 s
+   ([http-timeouts.ts](../src/common/http-timeouts.ts)). Production had
+   answered no 5xx in the week before (3,433 requests), so this is ahead of
+   the traffic, not a fix for an outage.
+4. **Six Prisma clients -- fixed.** Billing, moderation, routine drafts,
+   training review and users each listed `DatabaseService` in their own
+   `providers`, so Nest built a PrismaClient for each: six query engines and
+   six pools. The 17-18 "Prisma" connections above were those pools, not one
+   pool sized from the CPUs. The modules now import `DatabaseModule`, the one
+   client's pool is `connection_limit=5` unless `DATABASE_URL` names another
+   size ([connection-limit.ts](../src/database/connection-limit.ts)), and
+   `scripts/connection-limits.test.ts` fails if a module provides its own
+   client again. Idle, the local backend went from seven database connections
+   to two.
+
+### After the fixes
+
+Runs [46506437987](https://github.com/ezee969/sunnsteel-backend/actions/runs/46506437987)
+(target) and [46506443565](https://github.com/ezee969/sunnsteel-backend/actions/runs/46506443565)
+(breakpoint), commit `ce41959`, 2026-11-30.
+
+| | Before | After |
+| --- | --- | --- |
+| Target p50 / p95 / p99 | 14 / 43 / 80 ms | 12 / 31 / 63 ms |
+| Target backend CPU (avg / max) | 0.13 / 0.26 | 0.10 / 0.21 |
+| Prisma connections open (target, breakpoint) | 17-18, 17-18 | 5, 5 |
+| Breakpoint: sign-ins reset | 4 of 70 | 0 of 65 |
+| Breakpoint: stopped at | 198 s | 196 s |
+
+The breaking point did not move: the rate rises the same way in every run
+and k6 stopped within two seconds of where it did before, with the two cores
+at 1.9. All five connections were busy only once the CPU was saturated, so
+the pool is not what limits it. The lower target latency comes from one run
+each, so read it as "no worse", not as a measured gain.
 
 ## Notes
 
-- **Prisma's pool** is sized by Prisma from the CPUs it sees: 17 connections
-  on the 4-vCPU runner, at most one busy in any run. What it opens on
-  Railway's 8 vCPUs has not been measured; `connection_limit` in
-  `DATABASE_URL` sets it, and the workflow's `connection_limit` input tries a
-  size here.
+- **Prisma's pool** is five connections (limit 4, above); `connection_limit`
+  in `DATABASE_URL` overrides it, in production as here, and the workflow's
+  `connection_limit` input tries a size.
 - `GET /notifications` writes: it materializes what is due
   (`createMany ... skipDuplicates`), one cheap insert per read (0.27 ms mean).
 - `/api/metrics` carries `sunnsteel_realtime_open_streams` (the streams open

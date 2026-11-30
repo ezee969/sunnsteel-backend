@@ -204,6 +204,9 @@ DTOs/enums are sourced from the published `@sunsteel/contracts` package rather t
   the list is `127.0.0.1,::1` and no external caller can match it). Besides
   the default process metrics it carries `sunnsteel_realtime_open_streams`,
   the realtime streams open on that instance (PLAT-04).
+- **The HTTP server outlasts Railway's edge** ([http-timeouts.ts](src/common/http-timeouts.ts)): `keepAliveTimeout` 65 s, `headersTimeout` 66 s, because the edge closes an idle connection after 60 s and the side that waits longer must be the server. At Node's 5 s default a request sent down a connection Node was closing was reset (PLAT-04). Do not lower it below the edge's.
+- **There is one Prisma client**: `DatabaseModule` provides `DatabaseService` and every module imports `DatabaseModule`; a module that lists `DatabaseService` in its own `providers` gets a second client, with its own query engine and pool. Five did until 2026-11-30, and the app ran six; `scripts/connection-limits.test.ts` fails if one does again.
+- **The Prisma pool is five connections** ([connection-limit.ts](src/database/connection-limit.ts)): `DatabaseService` adds `connection_limit=5` to a `DATABASE_URL` that names none, and a URL that names one wins, so production can resize it with a variable. Prisma's own default grows with the CPUs it sees, and the load test never had more than one busy. `DatabaseService` takes Prisma's options as an `@Optional()` argument; without that Nest looks for a provider of them and the app does not boot.
 
 ## Load testing (PLAT-04)
 
