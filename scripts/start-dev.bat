@@ -5,9 +5,11 @@ echo.
 echo 🚀 Starting Sunnsteel Development Servers...
 echo ================================================
 
-REM Define paths
-set "BACKEND_PATH=c:\Users\Ezequiel\Desktop\Code\sunsteel\sunnsteel-backend"
-set "FRONTEND_PATH=c:\Users\Ezequiel\Desktop\Code\sunsteel\sunnsteel-frontend"
+REM Define paths: both repositories are siblings in the workspace folder, two
+REM levels above this script (<workspace>\<repository>\scripts), wherever it lives.
+for %%I in ("%~dp0..\..") do set "WORKSPACE_PATH=%%~fI"
+set "BACKEND_PATH=%WORKSPACE_PATH%\sunnsteel-backend"
+set "FRONTEND_PATH=%WORKSPACE_PATH%\sunnsteel-frontend"
 
 REM Check if directories exist
 if not exist "%BACKEND_PATH%" (

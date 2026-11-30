@@ -4,9 +4,11 @@
 Write-Host "Starting Sunnsteel Development Servers..." -ForegroundColor Green
 Write-Host "================================================" -ForegroundColor Cyan
 
-# Define paths
-$BackendPath = "c:\Users\Ezequiel\Desktop\Code\sunsteel\sunnsteel-backend"
-$FrontendPath = "c:\Users\Ezequiel\Desktop\Code\sunsteel\sunnsteel-frontend"
+# Define paths: both repositories are siblings in the workspace folder, two
+# levels above this script (<workspace>/<repository>/scripts), wherever it lives.
+$WorkspacePath = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$BackendPath = Join-Path $WorkspacePath 'sunnsteel-backend'
+$FrontendPath = Join-Path $WorkspacePath 'sunnsteel-frontend'
 
 # Function to run a command in a new PowerShell window with colored output
 function Start-DevServer {

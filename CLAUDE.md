@@ -11,7 +11,7 @@ NestJS + Prisma backend for Sunnsteel (workout/routine tracking). Runs on Window
 ## Commands
 
 - Run API: `npm run start:dev` (`node --watch` over ts-node, default `http://localhost:4000/api`)
-- Run API + frontend together: `npm run dev:all` (PowerShell launcher `scripts/start-dev.ps1`) -- **currently broken**: it and `scripts/start-dev.bat` hard-code `c:\Users\Ezequiel\Desktop\Code\sunsteel\...`, which this machine no longer has. Start each server on its own meanwhile.
+- Run API + frontend together: `npm run dev:all` (PowerShell launcher `scripts/start-dev.ps1`; `npm run dev:all:cmd` for `scripts/start-dev.bat`), each server in its own window; the launchers resolve both repositories relative to themselves
 - Build: `npm run build` (`tsc -p tsconfig.build.json`)
 - Lint: `npm run lint` / `npm run lint:fix`
 - Typecheck: `npm run typecheck`

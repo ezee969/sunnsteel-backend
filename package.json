@@ -20,7 +20,7 @@
     "start:prod": "node --enable-source-maps dist/src/main.js",
     "deploy": "prisma migrate deploy && npm run start:prod",
     "dev:all": "powershell -ExecutionPolicy Bypass -File ./scripts/start-dev.ps1",
-    "dev:all:cmd": "./scripts/start-dev.bat",
+    "dev:all:cmd": "scripts\\start-dev.bat",
     "lint": "eslint \"{src,scripts,prisma}/**/*.ts\"",
     "lint:fix": "eslint \"{src,scripts,prisma}/**/*.ts\" --fix",
     "db:seed": "tsx --env-file-if-exists=.env prisma/add-exercises.ts",
