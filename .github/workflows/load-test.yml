@@ -43,8 +43,13 @@ jobs:
   load:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    # TEMPORARY (PLAT-04 iteration): a push runs three profiles side by side.
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ github.event_name == 'push' && fromJSON('["smoke","target","stress"]') || fromJSON(format('["{0}"]', inputs.profile || 'smoke')) }}
     env:
-      PROFILE: ${{ inputs.profile || 'smoke' }}
+      PROFILE: ${{ matrix.profile }}
       STREAMS_PER_MEMBER: ${{ inputs.streams_per_member || '1' }}
       API_URL: http://localhost:4000/api
       RESULTS_DIR: ${{ github.workspace }}/loadtest/results

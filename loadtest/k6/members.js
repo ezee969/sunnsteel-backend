@@ -29,8 +29,11 @@ const PROFILE = __ENV.PROFILE || 'smoke';
 const STREAMS_PER_MEMBER = Number(__ENV.STREAMS_PER_MEMBER || 1);
 // Seconds between two sets. Real rest is 1-3 minutes; the default compresses
 // it so a member logs about three sets a minute.
-const REST_MIN = Number(__ENV.REST_MIN || 15);
-const REST_MAX = Number(__ENV.REST_MAX || 25);
+// The smoke run is too short for that, so it rests 4-8 s and still finishes
+// workouts.
+const SHORT_REST = ['local', 'smoke'].includes(PROFILE);
+const REST_MIN = Number(__ENV.REST_MIN || (SHORT_REST ? 4 : 15));
+const REST_MAX = Number(__ENV.REST_MAX || (SHORT_REST ? 8 : 25));
 
 const members = new SharedArray('members', () =>
   JSON.parse(open(__ENV.MEMBERS_FILE || '../members.json')),
@@ -293,6 +296,10 @@ function social(member) {
   ok(http.get(`${API}/search?q=${term}`, params(member, 'search', 'social')), 'search');
 }
 
+// Progress answers 503 while the member's analytics projection is still
+// building: the documented state, so not a failed request.
+const PROGRESS_EXPECTED = http.expectedStatuses({ min: 200, max: 299 }, 503);
+
 function progress(member) {
   const reqs = [
     ['/workouts/progress?timeZone=UTC', 'progress'],
@@ -301,7 +308,12 @@ function progress(member) {
     ['/workouts/progress/muscles?timeZone=UTC', 'progress-muscles'],
   ];
   const res = http.batch(
-    reqs.map(([path, name]) => ['GET', `${API}${path}`, null, params(member, name, 'progress')]),
+    reqs.map(([path, name]) => [
+      'GET',
+      `${API}${path}`,
+      null,
+      params(member, name, 'progress', { responseCallback: PROGRESS_EXPECTED }),
+    ]),
   );
   // Progress answers 503 while the member's analytics projection is still
   // building; that is the documented state, not a failure.
