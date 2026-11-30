@@ -201,7 +201,17 @@ DTOs/enums are sourced from the published `@sunsteel/contracts` package rather t
   is added or removed (TD-46).
 - Built-in endpoints: `GET /health`, `GET /metrics` (Prometheus, IP-allowlisted
   through the same `clientIp`; `METRICS_IP_ALLOWLIST` is unset in production, so
-  the list is `127.0.0.1,::1` and no external caller can match it).
+  the list is `127.0.0.1,::1` and no external caller can match it). Besides
+  the default process metrics it carries `sunnsteel_realtime_open_streams`,
+  the realtime streams open on that instance (PLAT-04).
+
+## Load testing (PLAT-04)
+
+[docs/load-testing.md](docs/load-testing.md) holds the method, the numbers, the limits found and what was not verified; read it before changing anything here. The **Load test** workflow ([.github/workflows/load-test.yml](.github/workflows/load-test.yml)) runs k6 against a stack it builds on the runner -- a local Supabase for the synthetic members, the app's database, this commit's backend started as production starts it -- a `smoke` run daily and by hand, the `target`, `stress`, `soak` and `breakpoint` profiles by hand (`gh workflow run load-test.yml -f profile=target`). It is not part of the push's check suite, so it never holds up a deploy.
+
+- **Never point it at production**: it holds real members and real charges. [loadtest/seed-members.mjs](loadtest/seed-members.mjs) refuses any host but localhost, and its `members.json` (generated passwords and tokens) is gitignored and never uploaded.
+- **One virtual user is one member, never shared**, so a workout is never driven by two users at once. A member is its user's id, and k6 hands ids out across one process's scenarios in no fixed order, so members, streams and sign-ins are **three k6 processes** (`ROLE`); do not fold them back into one. Each member sends its own `X-Real-IP`, or the throttler (100 a minute per address) would answer 429 to the whole run.
+- **The analytics tick drains** ([analytics-drain.ts](src/workouts/analytics/analytics-drain.ts)): batches back to back, each in its own transaction, until there is no work, a batch fails, or `ANALYTICS_TICK_BUDGET_MS` (4 s, under the 5 s interval) has passed. One batch a tick left 735 of 810 new accounts answering 503 on progress for a whole 25-minute run; do not go back to it.
 
 ## Closing a slice
 
@@ -223,7 +233,7 @@ common to both apps are in the workspace [`CLAUDE.md`](../CLAUDE.md); these are 
 
 ## Documentation
 
-The previous backend-local `docs/` folder was removed because it had drifted from the code (see the progression-scheme mismatch above); do not recreate implementation assumptions from memory of it. The current [docs/domain-rules.md](docs/domain-rules.md) is a different thing: the feature rules moved out of this file, held to this file's standard. Source plus these two files are the trustworthy backend reference.
+The previous backend-local `docs/` folder was removed because it had drifted from the code (see the progression-scheme mismatch above); do not recreate implementation assumptions from memory of it. The current [docs/domain-rules.md](docs/domain-rules.md) is a different thing: the feature rules moved out of this file, held to this file's standard. Source plus these two files are the trustworthy backend reference. [docs/load-testing.md](docs/load-testing.md) is a record of measurements (PLAT-04): each number belongs to a dated run, not to the code as it stands.
 
 The product vision, the canonical roadmap (`../sunnsteel-frontend/docs/roadmaps/product-roadmap.md`) with its **In-flight work** table, and the shared workspace documents (`../FEATURES.md`, `../TECH_STACK.md`, `../ARCHITECTURE.md`) are covered in the workspace [`CLAUDE.md`](../CLAUDE.md): read it before starting a roadmap item. Update those documents in the same change when backend work ships a feature, changes a dependency/CI/build script, or changes an architecture decision recorded in this file. Backend implementation guidance still comes from source plus this file.
 

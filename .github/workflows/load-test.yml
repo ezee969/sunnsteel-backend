@@ -6,7 +6,7 @@ name: Load test
 # it. Never against production: it holds real members and real charges.
 #
 # A short smoke run with failing thresholds runs once a day and by hand; the
-# longer profiles (target, stress, soak) run by hand. Nothing here runs on a
+# longer profiles (target, stress, soak, breakpoint) run by hand. Nothing here runs on a
 # push, so it never stands in the way of a deploy (Railway waits for the
 # push's check suite, and this workflow is not part of it).
 #
@@ -16,9 +16,6 @@ name: Load test
 # beside Railway's own metrics, not a promise about production.
 
 on:
-  # TEMPORARY (PLAT-04 iteration): removed before merge.
-  push:
-    branches: [plat-04-load-testing]
   schedule:
     - cron: "30 6 * * *"
   workflow_dispatch:
@@ -43,13 +40,9 @@ jobs:
   load:
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    # TEMPORARY (PLAT-04 iteration): a push runs the profiles named here.
-    strategy:
-      fail-fast: false
-      matrix:
-        profile: ${{ github.event_name == 'push' && fromJSON('["soak"]') || fromJSON(format('["{0}"]', inputs.profile || 'smoke')) }}
     env:
-      PROFILE: ${{ matrix.profile }}
+      # The schedule runs the smoke profile.
+      PROFILE: ${{ inputs.profile || 'smoke' }}
       STREAMS_PER_MEMBER: ${{ inputs.streams_per_member }}
       API_URL: http://localhost:4000/api
       RESULTS_DIR: ${{ github.workspace }}/loadtest/results
