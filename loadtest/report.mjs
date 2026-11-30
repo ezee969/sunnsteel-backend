@@ -38,6 +38,14 @@ const streams = read(`${dir}/summary-streams.json`)?.metrics ?? {};
 const signin = read(`${dir}/summary-signin.json`)?.metrics ?? {};
 const verify = signin['http_req_duration{kind:api,name:verify}']?.values;
 
+function maxOpenStreams() {
+  if (!existsSync(`${dir}/resources.csv`)) return '–';
+  const [head, ...rows] = readFileSync(`${dir}/resources.csv`, 'utf8').trim().split('\n');
+  const i = head.split(',').indexOf('open_streams');
+  const values = rows.map((r) => Number(r.split(',')[i])).filter((v) => !Number.isNaN(v));
+  return values.length ? Math.max(...values) : '–';
+}
+
 const ms = (v) => (v === undefined || Number.isNaN(v) ? '–' : `${Math.round(v)}`);
 const lines = [`## ${title}`, ''];
 
@@ -54,7 +62,9 @@ lines.push(
   `| Requests | ${reqs?.count ?? '–'} (${reqs?.rate?.toFixed(1) ?? '–'}/s, all kinds) |`,
   `| Sets logged | ${m.sets_logged?.values?.count ?? 0} (${((m.sets_logged?.values?.rate ?? 0) * 60).toFixed(0)}/min) |`,
   `| Workouts finished | ${m.workouts_finished?.values?.count ?? 0} |`,
-  `| Streams opened / refused | ${streams.streams_opened?.values?.count ?? 0} / ${streams.streams_refused?.values?.count ?? 0} |`,
+  // k6 records a stream only once it ends, and most outlive the run: the
+  // server's own gauge says how many were open.
+  `| Streams held at once (server) / refused | ${maxOpenStreams()} / ${streams.streams_refused?.values?.count ?? 0} |`,
   `| Sign-ins verified (p95) | ${verify?.count ?? 0} (${ms(verify?.['p(95)'])} ms) |`,
   `| Checks passed | ${((m.checks?.values?.rate ?? 0) * 100).toFixed(2)} % |`,
   '',

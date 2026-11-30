@@ -43,11 +43,11 @@ jobs:
   load:
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    # TEMPORARY (PLAT-04 iteration): a push runs four profiles side by side.
+    # TEMPORARY (PLAT-04 iteration): a push runs the profiles named here.
     strategy:
       fail-fast: false
       matrix:
-        profile: ${{ github.event_name == 'push' && fromJSON('["smoke","target","stress","breakpoint"]') || fromJSON(format('["{0}"]', inputs.profile || 'smoke')) }}
+        profile: ${{ github.event_name == 'push' && fromJSON('["soak"]') || fromJSON(format('["{0}"]', inputs.profile || 'smoke')) }}
     env:
       PROFILE: ${{ matrix.profile }}
       STREAMS_PER_MEMBER: ${{ inputs.streams_per_member }}
