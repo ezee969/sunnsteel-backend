@@ -5,7 +5,11 @@
 // sends its own `X-Real-IP`, as each real member arrives from its own address:
 // the throttler keys on it (`clientIp`), and off Railway nothing overwrites it.
 //
-// Scenarios (PROFILE picks their sizes, see PROFILES):
+// Roles (ROLE; PROFILE picks their sizes, see PROFILES), each its own k6
+// process, so each numbers its users 1..n. k6 hands user ids out across the
+// scenarios of one process in no fixed order (measured: a members scenario
+// beside a streams one got ids 6 and 10-16), and a member's identity is its
+// user's id.
 //   members  a visit: the dashboard's reads, then training (start, every set
 //            with rest between, finish, recap), the social pages (activity,
 //            notifications, search) or the progress pages
@@ -24,6 +28,8 @@ import exec from 'k6/execution';
 
 const API = __ENV.API_URL || 'http://localhost:4000/api';
 const PROFILE = __ENV.PROFILE || 'smoke';
+const ROLE = __ENV.ROLE || 'members';
+if (!['members', 'streams', 'signin'].includes(ROLE)) throw new Error(`Unknown ROLE ${ROLE}`);
 const SB = __ENV.SB_API_URL || '';
 const SB_ANON = __ENV.SB_ANON_KEY || '';
 // The breakpoint run holds five streams per member, the server's cap per
@@ -97,8 +103,8 @@ const totalSeconds = stages.reduce((sum, s) => sum + seconds(s.duration), 0);
 const streamVus = peakVus * STREAMS_PER_MEMBER;
 const SIGNIN = Boolean(SB && SB_ANON);
 const SIGNIN_MAX_VUS = SIGNIN ? 10 : 0;
-// A member user is numbered 1..peakVus (k6 numbers the first scenario's users
-// first; memberFor refuses otherwise), so peakVus members keep every workout
+// A member user is numbered 1..peakVus (the members process runs nothing
+// else; memberFor refuses otherwise), so peakVus members keep every workout
 // to one user. Streams and sign-ins reuse those members.
 const needed = peakVus;
 if (needed > members.length) {
@@ -130,78 +136,92 @@ const ROUTES = [
   'progress-timeline',
   'progress-volume',
   'progress-muscles',
-  'verify',
 ];
 
-export const options = {
-  scenarios: {
-    members: profile.arrival
-      ? {
-          executor: 'ramping-arrival-rate',
-          exec: 'memberAction',
-          startRate: 10,
-          timeUnit: '1s',
-          stages,
-          // All allocated up front, so they are numbered before the streams.
-          preAllocatedVUs: peakVus,
-          maxVUs: peakVus,
-          gracefulStop: '10s',
-        }
-      : {
-          executor: 'ramping-vus',
-          exec: 'memberVisit',
-          startVUs: 0,
-          stages,
-          gracefulRampDown: '30s',
-          gracefulStop: '30s',
-        },
-    ...(streamVus > 0
-      ? {
-          streams: {
-            executor: 'constant-vus',
-            exec: 'holdStream',
-            vus: streamVus,
-            duration: `${totalSeconds}s`,
-            gracefulStop: '5s',
-          },
-        }
-      : {}),
-    ...(SIGNIN
-      ? {
-          signin: {
-            executor: 'constant-arrival-rate',
-            exec: 'signIn',
-            rate: Math.max(1, Math.round(peakVus / 20)),
-            timeUnit: '1m',
-            duration: `${totalSeconds}s`,
-            preAllocatedVUs: 2,
-            maxVUs: SIGNIN_MAX_VUS,
-          },
-        }
-      : {}),
+const membersScenario = profile.arrival
+  ? {
+      executor: 'ramping-arrival-rate',
+      exec: 'memberAction',
+      startRate: 10,
+      timeUnit: '1s',
+      stages,
+      preAllocatedVUs: peakVus,
+      maxVUs: peakVus,
+      gracefulStop: '10s',
+    }
+  : {
+      executor: 'ramping-vus',
+      exec: 'memberVisit',
+      startVUs: 0,
+      stages,
+      gracefulRampDown: '30s',
+      gracefulStop: '30s',
+    };
+
+// The streams and sign-ins run for the members' whole run; when a breakpoint
+// run stops early, the job stops them too.
+const SCENARIOS = {
+  members: { members: membersScenario },
+  streams: {
+    streams: {
+      executor: 'constant-vus',
+      exec: 'holdStream',
+      vus: streamVus,
+      duration: `${totalSeconds}s`,
+      gracefulStop: '5s',
+    },
   },
-  thresholds: {
-    ...(profile.arrival
-      ? {
-          // Cumulative, so they cross some time after the moment it broke;
-          // report.html's time series shows that moment.
-          'http_req_failed{kind:api}': [{ threshold: 'rate<0.05', abortOnFail: true, delayAbortEval: '30s' }],
-          'http_req_duration{kind:api}': [{ threshold: 'p(95)<1000', abortOnFail: true, delayAbortEval: '30s' }],
-        }
-      : {
-          'http_req_failed{kind:api}': ['rate<0.01'],
-          'http_req_duration{kind:api}': ['p(95)<500', 'p(99)<1500'],
-        }),
-    'http_req_duration{kind:api,group:dashboard}': ['p(95)<500'],
-    'http_req_duration{kind:api,name:set-log}': ['p(95)<300'],
-    'http_req_duration{kind:api,name:finish}': ['p(95)<1500'],
+  signin: {
+    signin: {
+      executor: 'constant-arrival-rate',
+      exec: 'signIn',
+      rate: Math.max(1, Math.round(peakVus / 20)),
+      timeUnit: '1m',
+      duration: `${totalSeconds}s`,
+      preAllocatedVUs: 2,
+      maxVUs: SIGNIN_MAX_VUS,
+    },
+  },
+};
+if (ROLE === 'signin' && !SIGNIN) throw new Error('ROLE signin needs SB_API_URL and SB_ANON_KEY');
+
+const MEMBER_THRESHOLDS = {
+  ...(profile.arrival
+    ? {
+        // Cumulative, so they cross some time after the moment it broke;
+        // report.html's time series shows that moment.
+        'http_req_failed{kind:api}': [{ threshold: 'rate<0.05', abortOnFail: true, delayAbortEval: '30s' }],
+        'http_req_duration{kind:api}': [{ threshold: 'p(95)<1000', abortOnFail: true, delayAbortEval: '30s' }],
+      }
+    : {
+        'http_req_failed{kind:api}': ['rate<0.01'],
+        'http_req_duration{kind:api}': ['p(95)<500', 'p(99)<1500'],
+      }),
+  'http_req_duration{kind:api,group:dashboard}': ['p(95)<500'],
+  'http_req_duration{kind:api,name:set-log}': ['p(95)<300'],
+  'http_req_duration{kind:api,name:finish}': ['p(95)<1500'],
+  checks: ['rate>0.99'],
+  // k6 keeps a per-route series only for a tag named in a threshold; these
+  // always pass and exist so the summary has every route's latency.
+  ...Object.fromEntries(
+    ROUTES.map((name) => [`http_req_duration{kind:api,name:${name}}`, ['max>=0']]),
+  ),
+};
+
+const THRESHOLDS = {
+  members: MEMBER_THRESHOLDS,
+  // Every stream a member asks for within the server's cap is opened.
+  streams: { streams_refused: ['count==0'] },
+  signin: {
     checks: ['rate>0.99'],
-    // k6 keeps a per-route series only for a tag named in a threshold; these
-    // always pass and exist so the summary has every route's latency.
-    ...Object.fromEntries(
-      ROUTES.map((name) => [`http_req_duration{kind:api,name:${name}}`, ['max>=0']]),
-    ),
+    'http_req_failed{kind:api}': ['rate<0.01'],
+    'http_req_duration{kind:api,name:verify}': ['p(95)<500'],
   },
+};
+
+export const options = {
+  scenarios: SCENARIOS[ROLE],
+  thresholds: THRESHOLDS[ROLE],
   summaryTrendStats: ['avg', 'min', 'med', 'p(90)', 'p(95)', 'p(99)', 'max', 'count'],
   // Stream bodies are discarded; nothing else needs a response body kept
   // except where a request asks for one.
@@ -216,7 +236,8 @@ const workoutSeconds = new Trend('workout_seconds');
 
 function memberFor(vuIdInTest) {
   if (vuIdInTest > peakVus) {
-    throw new Error(`User ${vuIdInTest} is past the ${peakVus} member users: two would share a member`);
+    // A throw only fails the iteration, and the user loops on it; stop the run.
+    exec.test.abort(`User ${vuIdInTest} is past the ${peakVus} member users: two would share a member`);
   }
   return members[vuIdInTest - 1];
 }
@@ -449,9 +470,9 @@ export function memberAction() {
  * held connection; the server ends it at its lifetime and this opens the next.
  */
 export function holdStream() {
-  // The active members' own streams: k6 numbers the members scenario's users
-  // first, so the k-th stream user lands on the k-th member (wrapping every
-  // peakVus when a member holds several, as several open tabs do).
+  // The streams process runs nothing else, so its users are 1..streamVus: the
+  // k-th lands on the k-th member, wrapping every peakVus when a member holds
+  // several, as several open tabs do.
   const member = members[(exec.vu.idInTest - 1) % peakVus];
   const res = http.get(`${API}/realtime/stream`, {
     headers: { Authorization: `Bearer ${member.token}`, 'X-Real-IP': member.ip },
@@ -468,7 +489,8 @@ export function holdStream() {
 /** The whole summary as JSON, for loadtest/report.mjs. */
 export function handleSummary(data) {
   const dir = __ENV.RESULTS_DIR || 'results';
-  return { [`${dir}/summary.json`]: JSON.stringify(data, null, 2) };
+  const file = ROLE === 'members' ? 'summary.json' : `summary-${ROLE}.json`;
+  return { [`${dir}/${file}`]: JSON.stringify(data, null, 2) };
 }
 
 export function signIn() {

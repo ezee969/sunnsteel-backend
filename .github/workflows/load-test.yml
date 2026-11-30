@@ -43,11 +43,11 @@ jobs:
   load:
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    # TEMPORARY (PLAT-04 iteration): a push runs three profiles side by side.
+    # TEMPORARY (PLAT-04 iteration): a push runs four profiles side by side.
     strategy:
       fail-fast: false
       matrix:
-        profile: ${{ github.event_name == 'push' && fromJSON('["smoke","stress","breakpoint"]') || fromJSON(format('["{0}"]', inputs.profile || 'smoke')) }}
+        profile: ${{ github.event_name == 'push' && fromJSON('["smoke","target","stress","breakpoint"]') || fromJSON(format('["{0}"]', inputs.profile || 'smoke')) }}
     env:
       PROFILE: ${{ matrix.profile }}
       STREAMS_PER_MEMBER: ${{ inputs.streams_per_member }}
@@ -151,10 +151,22 @@ jobs:
             || echo '::warning::pg_stat_statements was not reset; its totals include the seed'
           OUT_DIR="$RESULTS_DIR" node loadtest/sample.mjs &
           sampler=$!
+          # Streams and sign-ins beside the members, each its own k6 process
+          # (members.js, Roles); only the members' process serves the dashboard.
+          ROLE=streams K6_WEB_DASHBOARD=false taskset -c 2,3 k6 run --quiet loadtest/k6/members.js > "$RESULTS_DIR/k6-streams.log" 2>&1 &
+          streams=$!
+          ROLE=signin K6_WEB_DASHBOARD=false taskset -c 2,3 k6 run --quiet loadtest/k6/members.js > "$RESULTS_DIR/k6-signin.log" 2>&1 &
+          signin=$!
           set +e
-          taskset -c 2,3 k6 run --quiet loadtest/k6/members.js
+          ROLE=members taskset -c 2,3 k6 run --quiet loadtest/k6/members.js
           code=$?
+          # A breakpoint run stops early; the streams and sign-ins end with it.
+          kill -INT $streams $signin 2> /dev/null
+          wait $streams $signin
           kill -TERM $sampler; wait $sampler
+          # Their exit codes say only that they were stopped; their thresholds
+          # are in their summaries.
+          node loadtest/report.mjs --check "$RESULTS_DIR" streams signin || { [ $code -eq 0 ] && code=1; }
           exit $code
 
       - name: Report

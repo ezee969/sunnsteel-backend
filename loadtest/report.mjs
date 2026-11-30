@@ -3,12 +3,40 @@
 // the results document.
 //
 //   node loadtest/report.mjs <results dir> [title]
+//   node loadtest/report.mjs --check <results dir> <role>...
+//
+// The members' process writes summary.json, the streams' and sign-ins'
+// summary-<role>.json (k6/members.js, Roles). --check exits 1 when a role's
+// summary is missing or one of its thresholds failed.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+
+const read = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null);
+const failedThresholds = (summary) =>
+  Object.entries(summary?.metrics ?? {}).flatMap(([k, v]) =>
+    Object.entries(v.thresholds ?? {})
+      .filter(([, r]) => !r.ok)
+      .map(([t]) => `${k} ${t}`),
+  );
+
+if (process.argv[2] === '--check') {
+  const [dir, ...roles] = process.argv.slice(3);
+  let bad = false;
+  for (const role of roles) {
+    const summary = read(`${dir}/summary-${role}.json`);
+    const failures = summary ? failedThresholds(summary) : ['no summary'];
+    for (const f of failures) console.log(`::error::${role}: ${f}`);
+    bad ||= failures.length > 0;
+  }
+  process.exit(bad ? 1 : 0);
+}
 
 const dir = process.argv[2] ?? 'loadtest/results';
 const title = process.argv[3] ?? 'Load test';
 const summary = JSON.parse(readFileSync(`${dir}/summary.json`, 'utf8'));
 const m = summary.metrics;
+const streams = read(`${dir}/summary-streams.json`)?.metrics ?? {};
+const signin = read(`${dir}/summary-signin.json`)?.metrics ?? {};
+const verify = signin['http_req_duration{kind:api,name:verify}']?.values;
 
 const ms = (v) => (v === undefined || Number.isNaN(v) ? '–' : `${Math.round(v)}`);
 const lines = [`## ${title}`, ''];
@@ -26,7 +54,8 @@ lines.push(
   `| Requests | ${reqs?.count ?? '–'} (${reqs?.rate?.toFixed(1) ?? '–'}/s, all kinds) |`,
   `| Sets logged | ${m.sets_logged?.values?.count ?? 0} (${((m.sets_logged?.values?.rate ?? 0) * 60).toFixed(0)}/min) |`,
   `| Workouts finished | ${m.workouts_finished?.values?.count ?? 0} |`,
-  `| Streams opened / refused | ${m.streams_opened?.values?.count ?? 0} / ${m.streams_refused?.values?.count ?? 0} |`,
+  `| Streams opened / refused | ${streams.streams_opened?.values?.count ?? 0} / ${streams.streams_refused?.values?.count ?? 0} |`,
+  `| Sign-ins verified (p95) | ${verify?.count ?? 0} (${ms(verify?.['p(95)'])} ms) |`,
   `| Checks passed | ${((m.checks?.values?.rate ?? 0) * 100).toFixed(2)} % |`,
   '',
 );
@@ -44,11 +73,20 @@ if (perName.length) {
   lines.push('');
 }
 
-const thresholds = Object.entries(m).flatMap(([k, v]) =>
-  Object.entries(v.thresholds ?? {}).map(([t, r]) => `| \`${k}\` | \`${t}\` | ${r.ok ? 'pass' : '**fail**'} |`),
+// The per-route `max>=0` thresholds only keep a series; they are left out.
+const thresholds = [
+  ['members', m],
+  ['streams', streams],
+  ['signin', signin],
+].flatMap(([role, metrics]) =>
+  Object.entries(metrics).flatMap(([k, v]) =>
+    Object.entries(v.thresholds ?? {})
+      .filter(([t]) => t !== 'max>=0')
+      .map(([t, r]) => `| ${role} | \`${k}\` | \`${t}\` | ${r.ok ? 'pass' : '**fail**'} |`),
+  ),
 );
 if (thresholds.length) {
-  lines.push('| Metric | Threshold | Result |', '| --- | --- | --- |', ...thresholds, '');
+  lines.push('| Process | Metric | Threshold | Result |', '| --- | --- | --- | --- |', ...thresholds, '');
 }
 
 if (existsSync(`${dir}/resources.csv`)) {
