@@ -139,7 +139,9 @@ jobs:
           K6_WEB_DASHBOARD_PERIOD: 10s
         run: |
           mkdir -p "$RESULTS_DIR"
-          psql "$DATABASE_URL" -c 'SELECT pg_stat_statements_reset()' > /dev/null
+          # The seed's statements out of the way; only a superuser may reset, and
+          # Supabase's postgres role is not one. Without it the totals include the seed.
+          psql "postgresql://supabase_admin:postgres@127.0.0.1:54322/sunnsteel" -c 'SELECT pg_stat_statements_reset()' > /dev/null \n            || echo '::warning::pg_stat_statements was not reset; its totals include the seed'
           OUT_DIR="$RESULTS_DIR" node loadtest/sample.mjs &
           sampler=$!
           set +e
