@@ -13,6 +13,7 @@ import { NestFactory } from '@nestjs/core';
 import * as cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/http-exception.filter';
+import { applyHttpTimeouts } from './common/http-timeouts';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -45,6 +46,7 @@ async function bootstrap() {
 
   const port = configService.get<number>('PORT') ?? 4000;
   await app.listen(port);
+  applyHttpTimeouts(app.getHttpServer());
   logger.log(`Application is running on: http://localhost:${port}`);
 }
 
