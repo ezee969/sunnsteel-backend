@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { DatabaseService } from '../database/database.service';
+import { DatabaseModule } from '../database/database.module';
 import { BillingChargesController, BillingController, BillingWebhooksController } from './billing.controller';
 import { providerFromEnv } from './checkout-rules';
 import { CheckoutService } from './checkout.service';
@@ -18,10 +18,10 @@ import { EntitlementGuard } from './requires-entitlement';
  * the month's charges for a moderator to invoice from.
  */
 @Module({
+  imports: [DatabaseModule],
   providers: [
     EntitlementsService,
     EntitlementGuard,
-    DatabaseService,
     CheckoutService,
     SubscriptionSyncService,
     ProviderNotificationsService,

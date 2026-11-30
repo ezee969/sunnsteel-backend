@@ -2,7 +2,7 @@ import { BillingModule } from '../billing/billing.module';
 import { AnalyticsModule } from '../workouts/analytics/analytics.module';
 import { Module } from '@nestjs/common';
 import { UsersService } from './users.service';
-import { DatabaseService } from '../database/database.service';
+import { DatabaseModule } from '../database/database.module';
 import { UsersController } from './users.controller';
 import { TrainingLocationPreferencesService } from './training-location-preferences.service';
 import { PublicProfilesController } from './public-profiles.controller';
@@ -23,6 +23,7 @@ import { BodyMeasurementsService } from './body-measurements.service';
 import { BodyMeasurementsController } from './body-measurements.controller';
 @Module({
   imports: [
+    DatabaseModule,
     AnalyticsModule,
     GoalsModule,
     AchievementsModule,
@@ -44,7 +45,6 @@ import { BodyMeasurementsController } from './body-measurements.controller';
     AccountDeletionService,
     AccountExportService,
     BodyMeasurementsService,
-    DatabaseService,
   ],
   exports: [UsersService],
   controllers: [

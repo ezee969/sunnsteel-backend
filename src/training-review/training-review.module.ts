@@ -2,7 +2,7 @@ import { Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { AiUsageService } from "../ai/ai-usage";
 import { BillingModule } from "../billing/billing.module";
-import { DatabaseService } from "../database/database.service";
+import { DatabaseModule } from "../database/database.module";
 import {
   TRAINING_REVIEW_MODEL,
   trainingReviewModelFrom,
@@ -12,9 +12,8 @@ import { TrainingReviewService } from "./training-review.service";
 
 /** INTEL-04: the training review assistant. */
 @Module({
-  imports: [BillingModule],
+  imports: [DatabaseModule, BillingModule],
   providers: [
-    DatabaseService,
     AiUsageService,
     TrainingReviewService,
     {
