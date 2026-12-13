@@ -14,6 +14,8 @@ import { DatabaseService } from '../src/database/database.service'
 import { UserRelationshipsService } from '../src/users/user-relationships.service'
 import { FeaturedProfileItemsService } from '../src/users/featured-profile-items.service'
 import { UsersService } from '../src/users/users.service'
+import { columnDate } from '../src/users/body-measurement-rules'
+import { syncCurrentWeight } from '../src/users/body-weight-sync'
 import { ActivityService } from '../src/activity/activity.service'
 import { RoutineTrainingBlocksService } from '../src/routines/routine-training-blocks.service'
 import {
@@ -23,6 +25,7 @@ import {
 	writePrescription,
 } from './portfolio-seed.analytics'
 import {
+	BODY_ENTRY_DAYS_AGO,
 	MANIFEST_PATH,
 	OWNER_EMAIL,
 	ROUTINE_IDS,
@@ -103,6 +106,16 @@ function startOfDay(date: Date): Date {
 	const copy = new Date(date)
 	copy.setHours(0, 0, 0, 0)
 	return copy
+}
+
+/** The local calendar day, as the body entries' date column reads it. */
+function localDate(date: Date): string {
+	const pad = (value: number) => String(value).padStart(2, '0')
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+function round1(value: number): number {
+	return Math.round(value * 10) / 10
 }
 
 function addDays(date: Date, days: number): Date {
@@ -681,6 +694,14 @@ async function verify(ownerId: string): Promise<void> {
 	if (trainingBlocks < 2)
 		problems.push(`expected 2 active-routine training blocks, found ${trainingBlocks}`)
 
+	const bodyEntries = await prisma.bodyMeasurement.count({
+		where: { userId: ownerId, weightKg: { not: null } },
+	})
+	if (bodyEntries < 2)
+		problems.push(
+			`expected body entries to chart, found ${bodyEntries} with a weight`,
+		)
+
 	const unsummarized = await prisma.workoutSession.count({
 		where: {
 			userId: ownerId,
@@ -987,6 +1008,28 @@ async function main() {
 		endDate: addDays(today, 48).toISOString().slice(0, 10),
 	})
 
+	// PROG-12: twelve weekly body entries, so /progress/body charts a trend
+	// rather than its empty state. A slow cut: weight every week, the tape
+	// every other week. No random draw, so the history above is unchanged.
+	// A day the account already logged keeps its own entry.
+	const bodyEntries = await prisma.bodyMeasurement.createMany({
+		data: BODY_ENTRY_DAYS_AGO.map((daysAgo, week) => {
+			const weeksBefore = BODY_ENTRY_DAYS_AGO.length - 1 - week
+			const taped = week % 2 === 0
+			return {
+				id: seedId('body-entry', daysAgo),
+				userId: owner.id,
+				date: columnDate(localDate(addDays(today, -daysAgo))),
+				weightKg: round1(80.4 + weeksBefore * 0.25 + [0, 0.3, -0.1, 0.2][week % 4]),
+				waistCm: taped ? round1(84 + weeksBefore * 0.3) : null,
+				chestCm: taped ? round1(104 + weeksBefore * 0.05) : null,
+				armCm: taped ? round1(37.5 - weeksBefore * 0.05) : null,
+			}
+		}),
+		skipDuplicates: true,
+	})
+	await syncCurrentWeight(prisma, owner.id)
+
 	// --- peers and follow graph ------------------------------------------------
 	const peerIds = PEERS.map((peer) => seedId('user', peer.handle))
 	await prisma.user.createMany({
@@ -1161,6 +1204,7 @@ async function main() {
 		trainingPartnerships: 1,
 		partnerEncouragements: 1,
 		trainingBlocks: 2,
+		bodyEntries: bodyEntries.count,
 		reports: reports.length,
 	}
 

@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client'
 
 import { removeSeededAnalytics } from './portfolio-seed.analytics'
 import {
+	BODY_ENTRY_IDS,
 	ROUTINE_IDS,
 	SEED_EMAIL_DOMAIN,
 	projectionIdFor,
@@ -18,6 +19,7 @@ export interface ResetCounts {
 	follows: number
 	reports: number
 	conversations: number
+	bodyMeasurements: number
 	users: number
 }
 
@@ -138,6 +140,12 @@ export async function resetPortfolioSeed(
 			})
 		: { count: 0 }
 
+	// PROG-12: only the entries this seed dated. One the account logged on the
+	// same day kept its own id, so it is not among these and stays.
+	const bodyMeasurements = await prisma.bodyMeasurement.deleteMany({
+		where: { id: { in: BODY_ENTRY_IDS } },
+	})
+
 	const users = peerIds.length
 		? await prisma.user.deleteMany({ where: { id: { in: peerIds } } })
 		: { count: 0 }
@@ -151,6 +159,7 @@ export async function resetPortfolioSeed(
 		follows: follows.count,
 		reports: reports.count,
 		conversations: conversations.count,
+		bodyMeasurements: bodyMeasurements.count,
 		users: users.count,
 	}
 }

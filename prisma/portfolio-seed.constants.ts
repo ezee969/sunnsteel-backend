@@ -34,6 +34,21 @@ export const ROUTINE_IDS = {
 	legacy: seedId('routine', 'full-body'),
 } as const
 
+/**
+ * PROG-12: the owner's seeded body entries, one a week, by how many days ago
+ * each is dated. The latest is two days old, so it is never "tomorrow" in the
+ * member's time zone while the machine's date is already a day ahead.
+ */
+export const BODY_ENTRY_DAYS_AGO = Array.from(
+	{ length: 12 },
+	(_, week) => 2 + week * 7,
+)
+
+/** Their ids, which is how a reset tells them from entries a person logged. */
+export const BODY_ENTRY_IDS = BODY_ENTRY_DAYS_AGO.map((daysAgo) =>
+	seedId('body-entry', daysAgo),
+)
+
 /** The seed's analytics generation on an account, deleted on teardown. */
 export const projectionIdFor = (userId: string) => seedId('projection', userId)
 
