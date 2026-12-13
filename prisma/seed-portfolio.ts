@@ -1014,7 +1014,8 @@ async function main() {
 	// A day the account already logged keeps its own entry.
 	const bodyEntries = await prisma.bodyMeasurement.createMany({
 		data: BODY_ENTRY_DAYS_AGO.map((daysAgo, week) => {
-			const weeksBefore = BODY_ENTRY_DAYS_AGO.length - 1 - week
+			// The list runs from the latest entry back, so this is its age.
+			const weeksBefore = week
 			const taped = week % 2 === 0
 			return {
 				id: seedId('body-entry', daysAgo),
